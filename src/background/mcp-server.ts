@@ -38,6 +38,41 @@ function textResult(value: unknown, isError = false): unknown {
   return { content: [{ type: "text", text }], isError }; // No I18N
 }
 
+/** Key under which a tool may hand back ready-made MCP content blocks (images, audio, extra text). */
+export const MCP_CONTENT_KEY = "mcpContent"; // No I18N
+
+type ContentBlock = { type: "text"; text: string } | { type: "image" | "audio"; data: string; mimeType: string };
+
+/** A well-formed MCP content block, reduced to the fields the protocol defines (anything else is dropped). */
+function contentBlock(b: unknown): ContentBlock | null {
+  if (typeof b !== "object" || b === null) return null;
+  const o = b as Record<string, unknown>;
+  if (o["type"] === "text" && typeof o["text"] === "string") return { type: "text", text: o["text"] }; // No I18N
+  if ((o["type"] === "image" || o["type"] === "audio") && typeof o["data"] === "string" && typeof o["mimeType"] === "string") return { type: o["type"], data: o["data"], mimeType: o["mimeType"] }; // No I18N
+  return null;
+}
+
+/**
+ * Result of a successful tool call. By default the returned value becomes one text block (JSON).
+ * A tool that produces media returns `{ mcpContent: [ {type:"image", data:<base64>, mimeType}, … ], …rest }`:
+ * the blocks are passed through as MCP content, so a client receives a real image instead of base64 inside
+ * a JSON string, and the remaining fields (if any) come first as a JSON text block. The key is explicit, so an
+ * ordinary result is never reinterpreted; a malformed `mcpContent` falls back to plain JSON text.
+ */
+export function toolResult(value: unknown): unknown {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const { [MCP_CONTENT_KEY]: raw, ...rest } = value as Record<string, unknown>;
+    if (Array.isArray(raw) && raw.length) {
+      const blocks = raw.map(contentBlock);
+      if (blocks.every((b): b is ContentBlock => b !== null)) {
+        const lead: ContentBlock[] = Object.keys(rest).length ? [{ type: "text", text: JSON.stringify(rest, null, 2) }] : []; // No I18N
+        return { content: [...lead, ...blocks], isError: false };
+      }
+    }
+  }
+  return textResult(value);
+}
+
 export function createMcpServer(deps: McpServerDeps) {
   async function handleOne(msg: JsonRpcRequest): Promise<JsonRpcResponse | null> {
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") { // No I18N
@@ -94,7 +129,7 @@ export function createMcpServer(deps: McpServerDeps) {
           return ok(id, textResult(reason ?? `Unknown tool '${name}'. Call ${STATUS_TOOL_NAME} to see what is exposed.`, true)); // No I18N
         }
         try {
-          return ok(id, textResult((await deps.callTool(tool, args)) ?? null));
+          return ok(id, toolResult((await deps.callTool(tool, args)) ?? null));
         } catch (e) {
           return ok(id, textResult(String(e), true));
         }

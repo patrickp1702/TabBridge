@@ -17,7 +17,7 @@ in-page agent calls tool.handler(args)
   → result is returned back to the in-page agent
 ```
 
-Tools are stored in `chrome.storage.local` as plain JSON (device-local — scripts may hold CSRF tokens, so they are never synced to the Google account; share via Export / Import). You write them in the popup or the settings page — no rebuild needed.
+Tools are stored in `chrome.storage.local` as plain JSON (device-local — scripts may hold CSRF tokens, so they are never synced to the Google account; share via Export / Import). You write them in the settings page — no rebuild needed.
 
 ---
 
@@ -90,7 +90,7 @@ Deep link to a domain: `options/options.html#domains/<DomainName>`.
 Click the extension icon in the Chrome toolbar to open the popup. It is a **read-only overview** of the current tab; all editing happens in the settings page (**⚙ Settings**).
 
 - **Tools this page can use** (collapsed accordion): a verdict pill — No access, or Granted · profile · N tools, plus a 🔒 pill when this page origin's ToolBridge switch is on. Expand for the list or the how-to.
-- **Tools this page provides** (expanded): if the site is a configured domain, its tools with full MCP name, badges (`off`, `confirm`, `deferred`, `by agent`) and a 2-line description with See more. Tools bound to a page path are grouped under that path. **Details →** opens the settings page at that domain.
+- **Tools this page provides** (expanded): if the site is a configured domain, its tools with full MCP name, badges (`off`, `confirm`, `deferred`, `to front`, `by agent`) and a 2-line description with See more. Tools bound to a page path are grouped under that path. **Details →** opens the settings page at that domain.
 - **Footer**: bridge status · active connector scripts · pages granted · Web MCP link.
 
 ### Domain edit view (settings page)
@@ -114,6 +114,7 @@ Under the domain form, you manage that domain's tools. Tools that declare a **Pa
 | **Input Schema** | JSON Schema for the tool's inputs. Use `{}` properties for no-arg tools |
 | **Tool Script** | The JS that runs in the domain tab (see below) |
 | **Page URL** | Optional. A path **relative to the domain, starting with `/`** (e.g. `/app/reports`) on which the tool works. Before the script runs, the domain tab is navigated there if it is not already on that path (the domain script re-runs after the navigation). Absolute URLs and `//host` forms are rejected. |
+| **Bring tab to front** | Optional, **off by default and applied only to the tools you tick it for**. For tools that **drive the page's UI** (type, click, wait for the page to render) rather than just `fetch`. Tool tabs normally stay in the background, where Chrome throttles timers and stops animation frames, so a heavy web app can take tens of seconds to render what it shows instantly when visible, or never finish; on macOS a browser window that another app covers completely is treated the same way, front tab included. With this on, while the tool runs the **browser window is raised above your other apps** and shows the tool's tab; afterwards the tab that was showing is put back (unless you switched tabs yourself in the meantime). The browser stays in front, because an extension cannot hand focus back to another app, so expect it to pop up on every call of such a tool. |
 | **Defer loading** | Optional flag emitted as `defer_loading: true` in the MCP tool definition. Claude clients (Claude Code, the Claude API with Tool Search) then keep the tool out of the initial context and load it on demand when the model searches for it — useful for large or rarely used tool sets. Other MCP clients ignore it. |
 
 ### Multi-DC domains
@@ -123,7 +124,7 @@ Some products run the same web app on several data-centre hosts (`logs.example.c
 - an extra MCP tool `<Domain>__get_dc_list` appears (whenever any tool of the domain is exposed) and returns the default origin plus the configured DCs;
 - every tool of that domain gets an optional string argument **`dc`**. Omit it (or pass `default`) and the tool runs on the base URL as before; pass a DC name and the tool runs in a tab on that DC's origin (the start URL is re-based onto that origin, the domain script runs there once, and the tool's Page URL, if any, is opened there).
 
-The `dc` argument never reaches your tool script — it is stripped before validation and execution. DC names are lowercase `[a-z0-9_-]`, max 16 chars, unique, and `default` is reserved; each DC must be a different origin from the base URL. The popup and the in-page agent list the same tools; only the MCP definition gains `get_dc_list` and `dc`.
+The `dc` argument never reaches your tool script — it is stripped before validation and execution. DC names are lowercase `[a-z0-9_-]`, max 16 chars, unique, and `default` is reserved; each DC must be a different origin from the base URL. Every caller sees `get_dc_list` and the `dc` argument — connectors and granted pages alike, since an in-page agent has the same need to pick a data centre.
 
 ---
 
@@ -132,7 +133,10 @@ The `dc` argument never reaches your tool script — it is stripped before valid
 - **`args`** is always in scope — it's the object the in-page agent passed when calling the tool
 - **`await` works** — the script runs inside an `async function`
 - **Must `return`** a JSON-serialisable value — this is what the in-page agent receives as the result
+- **`throw` to fail** — an error thrown anywhere in the script (also after an `await`) reaches the caller as a failed call carrying your message: `throw new Error('HTTP ' + resp.status)`
 - The script string is a function body, not a full module — no `import`/`export`
+- **Returning images (or audio) to MCP clients**: return `{ mcpContent: [{ type: "image", data: "<base64>", mimeType: "image/png" }], ...anything else }`. The blocks under `mcpContent` reach the MCP client as real image content (which a model can look at), and the remaining fields arrive first as JSON text. Without that key a result is always sent as JSON text. Arguments travel the other way under Chrome's 1 MB limit per connector request, so keep base64 inputs below roughly 700 KB; larger requests are refused with a clear error.
+- **Result shape for the in-page agent**: `tool.handler(args)` returns a promise that **resolves with exactly what the script returned** and **rejects with an `Error`** when the call is denied, the script throws, or no answer arrives within 120 s. A failure never resolves, so a returned object that happens to have an `error` key is data, not a failed call. (MCP clients get the same split as `isError: false / true`.)
 
 ### Minimal example
 
@@ -171,13 +175,14 @@ return resp.json();
 
 ## Adding a new domain + tool — step by step
 
-1. Open the popup → **+ Add Domain**
-2. Fill in **Name**, **Base URL**, **Start Script URL** → **Save Domain**
+1. Open the settings page (popup → **⚙ Settings**) → **Domains & Tools** → **+ Add Domain**
+2. Fill in **Name**, **Base URL**, **Start URL** → **Save domain**
 3. Click **+ Add Tool**
-4. Fill in **Name**, **Description**, **Input Schema** (JSON), **Tool Script** → **Save Tool**
-5. Back on the list view, toggle the domain **on** — the tab opens in background
-6. Open a page that has been granted access, reload it (hard refresh: `Cmd+Shift+R`)
-7. the in-page agent now has your tool in `window.__ext_mcp_tools` and can call it
+4. Fill in **Name**, **Description**, **Input schema** (JSON), **Tool script** → **Create tool**
+5. Enable the domain with the toggle in its detail view — its tab opens in the background
+6. Add the tool to a profile (**Profiles** tab) and grant that profile to the page's origin (**Web MCP → Page access**)
+7. Open the granted page and reload it (hard refresh: `Cmd+Shift+R`)
+8. The in-page agent now has your tool in `window.__ext_mcp_tools`, named `<Domain>__<tool>`, and can call it
 
 ---
 
@@ -207,15 +212,17 @@ The import is **validated** (types, absolute http(s) URLs, no prototype keys), *
 
 ## Example domain
 
-TabBridge ships with **no domains or tools**. To try it, import [`examples/sample-domain.json`](examples/sample-domain.json) (Settings → Domains & Tools → ⬆ Import). It contains one domain with two tools; like every import they arrive **disabled with confirmation on** — review the scripts, enable what you want, then create a profile that includes them.
+TabBridge ships with **no domains or tools**. To try it, import [`examples/sample-domain.json`](examples/sample-domain.json) (Settings → Domains & Tools → ⬆ Import). It contains one domain with three tools and one extra data centre; like every import they arrive **disabled with confirmation on** — review the scripts, enable what you want, then create a profile that includes them.
+
+Two larger examples drive an AI assistant's web page with your signed-in session: [`examples/gemini-domain.json`](examples/gemini-domain.json) (Google Gemini) and [`examples/chatgpt-domain.json`](examples/chatgpt-domain.json) (ChatGPT). Each has a `chat` tool (text in, text out) and an `image` tool (create an image from a prompt, or edit / combine uploaded pictures; the result comes back as MCP image content). Every call starts a new chat and returns its `chatId`; pass that back to continue the same conversation. Both tools have **Bring tab to front** on, and a usage limit on the ChatGPT account comes back as a tool error quoting ChatGPT's message. They depend on the current markup of those pages and need updating when the pages change.
 
 ---
 
 ## How the in-page agent picks up the tools
 
-The extension writes to `window.__ext_mcp_tools` on the granted page — the in-page agent reads this automatically.
+The extension writes to `window.__ext_mcp_tools` on the granted page — the in-page agent reads this automatically. Each entry is `{ name, description, inputSchema, handler }`, and `name` is the MCP name **`<domain>__<tool>`** (e.g. `LogsLocal__fetchLogs`) — the same name connectors and the popup show. Bare tool names are not published: they are only unique within a domain, and every multi-DC domain has its own `get_dc_list`.
 
-When you enable/disable a domain or edit a tool in the popup, the change propagates **live** without a page refresh (the extension listens for storage changes and re-pushes the tool list via a `tabbridge:tools:update` event).
+When you enable/disable a domain or edit a tool in the settings page, the change propagates **live** without a page refresh (the extension listens for storage changes and re-pushes the tool list via a `tabbridge:tools:update` event).
 
 If you reload the extension, **hard-refresh** the granted page (`Cmd+Shift+R`) to reconnect the content scripts.
 
@@ -231,7 +238,7 @@ A built-in, read-only domain **🔒 ToolBridge** appears in Domains & Tools. Its
 | `list_domains` | Domains with base URL, enabled state and tool names/descriptions. Never returns scripts. |
 | `list_profiles` | Profiles and what each exposes. |
 | `add_tool` | Creates a tool in a domain (creates the domain too when given `baseUrl` + `startUrl`), optionally enabling it in a profile in the same step. |
-| `update_tool` | Edits an existing tool (description, schema, script, rename). Fields left out stay as they are. For fixing a tool after the target site changed. |
+| `update_tool` | Edits an existing tool (description, schema, script, page URL, defer-loading and bring-to-front settings, rename). Fields left out stay as they are. For fixing a tool after the target site changed. |
 | `enable_tool_in_profile` | Adds an existing tool to a profile. |
 
 That is the whole surface: no delete, no moving tools between domains, no enabled/confirmation flag changes, no page access, no connectors, no profile creation.
@@ -310,7 +317,8 @@ agent ──MCP stdio──▶ connector.sh --stdio (relay)
                         │ reply → spool/<id>.res → relay → agent stdout
 ```
 
-- Running the script with no args writes a Native Messaging host manifest (`com.tabbridge.connector.json`) into every Chromium-family profile dir it finds (Chrome, Beta, Canary, Chromium, Brave, Edge, Vivaldi, Arc) with `allowed_origins` = this extension's id, and `chmod 700`s itself. `--uninstall` removes them.
+- Running the script with no args writes a Native Messaging host manifest (`com.tabbridge.connector.json`) into every Chromium-family profile dir it finds (Chrome, Beta, Canary, Chromium, Brave, Edge, Vivaldi, Arc) with `allowed_origins` = this extension's id, and `chmod 700`s itself.
+- **One native host for all connectors.** There is a single host name (`com.tabbridge.connector`) and a single spool per machine: the registered script is the host, every other connector's `--stdio` run is a relay through the shared spool. So `--uninstall` is machine-wide — it removes the shared manifests and spool for every connector, plus that script's installed copy (other installed connectors register themselves again the next time an agent starts one). To retire a single connector, **Delete** it in the Web MCP tab instead; the extension then refuses its token.
 - When "Expose tools" is on, the service worker calls `chrome.runtime.connectNative()`; Chrome spawns the script as the host. The host pings every ~20 s (keeps the MV3 worker alive) and exits when Chrome closes the port.
 - `mcp-server.ts` answers `initialize`, `ping`, `tools/list`, `tools/call` (+ empty `resources/list` / `prompts/list`). Tool names are `<domain>__<tool>`; `tabbridge_status` is always present.
 - Latency per call ≈ 100–200 ms of polling on top of the tool itself. Requests from one agent are served sequentially.
@@ -318,7 +326,7 @@ agent ──MCP stdio──▶ connector.sh --stdio (relay)
 **Token rules**
 - Each connector's token is baked into its script and never shown. The extension looks the token up per request: unknown / deactivated / expired → refused with a human-readable reason (the bash relay prints it and exits 5; agents see `-32001`).
 - Lifetime is chosen at download (1–7 days) and extended any time from the Web MCP tab; only the plugin decides validity.
-- Script exit codes: `5` = refused by the plugin (deactivated / unknown / stale), `6` = launched by a different extension. Unanswered requests return `-32000` after 90 s (`TABBRIDGE_TIMEOUT_S` overrides).
+- Script exit codes: `5` = refused by the plugin (deactivated / unknown / stale), `6` = launched by a different extension. Unanswered requests return `-32000` after 90 s (`TABBRIDGE_TIMEOUT_S` overrides). The start-up check with the plugin waits at most 10 s (`TABBRIDGE_HELLO_TIMEOUT_S` overrides) and then carries on, so an agent's `initialize` is not held up when Chrome is closed.
 - `--stdio` registers the script as the native host only when no working registration exists; the explicit no-arg run always re-registers.
 
 Not supported: Windows (no bash), HTTP transport, server-initiated `tools/list_changed` notifications.
@@ -331,11 +339,11 @@ Not supported: Windows (no bash), HTTP transport, server-initiated `tools/list_c
 | Attacker page posing as a domain tab (`logs.example.com.evil`) | **Only tabs TabBridge opened itself** are ever used to run tools — a tab another site opened on the domain origin (`window.open`) is never adopted, so an outside page cannot pre-load a page in it or close it (a popup the domain page itself opens without `noopener` could still navigate it, which is why origin and path are re-checked right before every injection). Tabs are matched by **exact origin** (opaque origins never match), re-checked before execution (origin and, for page-bound tools, the path), and the injected code itself starts with an unforgeable `location.origin` guard, so a navigation between check and run throws instead of executing elsewhere. Args are a JSON literal. A start URL that redirects elsewhere (login) is closed, not retried. Where the browser supports tab groups, TabBridge's tabs are collected in a **TabBridge** tab group so you can see which tabs belong to agents. |
 | Over-eager agent | Per-tool **Require confirmation** → approval window (Allow / Deny with the full arguments shown, auto-deny after 40 s), shown only after the args passed validation. **Rate limit** per caller (connector label or page origin) per minute. **Audit log** of every agent call *and every denial* (Web MCP tab, last 500). Tool **arguments are validated** against the schema with own-property checks (required, types, enum, no extras when `additionalProperties:false`, no `__proto__`/inherited names). Batches capped at 10 and run sequentially. Denied calls from pages **without any grant are not logged** (any site can post a tool call; logging them would let it flood the audit ring), failed calls from granted callers are **capped at 5 audit rows per caller per minute** (the rest are counted and noted on the next row), successful calls are always logged, and every audit field is length-bounded. The settings page's own Run is trusted through an explicit flag, never through its caller name; `settings` and `page` are reserved connector labels. |
 | Stolen `chrome.storage` / compromised renderer | `storage.local` is **TRUSTED_CONTEXTS only** — content scripts (which run on every site) cannot read scripts or write grants; the worker pushes a data-less `TOOLS_CHANGED` ping to granted tabs instead. Connector tokens are stored only as **SHA-256 hashes**; usage stats live under their own key so bookkeeping can never undo a Deactivate. |
-| Local processes / stale files | Script runs with `umask 077`; spool dir is `0700`; uncollected replies and requests are pruned after 2 minutes; a killed relay removes its own pending request; every envelope carries a timestamp and the extension refuses ones older than 120 s; the native host serves only `chrome-extension://<this id>/`; `--stdio` re-registers only when the registered host is missing, expired or a different version. |
+| Local processes / stale files | Script runs with `umask 077`; spool dir is `0700`; uncollected replies and requests are pruned after 2 minutes; a killed relay removes its own pending request; every envelope carries a timestamp and the extension refuses ones older than 120 s; the native host serves only `chrome-extension://<this id>/`; `--stdio` re-registers only when the registered host is missing, pointing at a file that no longer exists, or a different template version (expiry is decided only by the extension, at hello and on every call). |
 | Malicious import file | Import is **validated**, **previewed**, **confirmed**, applied atomically, and **quarantined** (disabled + confirmation on). The popup cannot edit anything any more; the settings page validates URLs on save. Storage write failures are surfaced, never swallowed. |
 | Sync leakage / 8 KB quota | All config lives in `chrome.storage.local`; nothing is ever written to `storage.sync`. |
 
-Residual (documented, not fixed): the native host process is a trust anchor — whoever controls the registered script path can see tool results; tools run in the MAIN world, so a compromised *legitimate* domain page could interfere with its own tools; the token travels in each spool request file (0700 dir, pruned); a malformed or >1 MB line from a local agent can make Chrome drop the shared native port (reconnects automatically). **Profiles separate agents only when the agent cannot read this user's files**: connector tokens live in `~/.tabbridge/bin/*.sh` and in the spool, so an agent with shell access as you (Claude Code, Cursor, …) can run any other connector you downloaded, including one whose ToolBridge window is open. Give such agents the profile you would give yourself.
+Residual (documented, not fixed): the native host process is a trust anchor — whoever controls the registered script path can see tool results; tools run in the MAIN world, so a compromised *legitimate* domain page could interfere with its own tools; the token travels in each spool request file (0700 dir, pruned); a malformed line from a local agent can make Chrome drop the shared native port (reconnects automatically; lines over 1 MB are refused by the relay before they reach it). **Profiles separate agents only when the agent cannot read this user's files**: connector tokens live in `~/.tabbridge/bin/*.sh` and in the spool, so an agent with shell access as you (Claude Code, Cursor, …) can run any other connector you downloaded, including one whose ToolBridge window is open. Give such agents the profile you would give yourself.
 
 ### Troubleshooting (Web MCP)
 
@@ -356,7 +364,8 @@ Residual (documented, not fixed): the native host process is a trust anchor — 
 ## Troubleshooting
 
 ### Tools not appearing in the in-page agent / `window.__ext_mcp_tools` is empty
-- Open the popup → make sure the domain is **enabled** (toggle on)
+- Settings → **Web MCP → Page access**: the page's origin must have a grant, and its profile must include the tools
+- Settings → **Domains & Tools**: make sure the domain is **enabled** (toggle in its detail view)
 - Make sure the individual tools inside are enabled
 - Hard-refresh the granted page after enabling
 
@@ -374,7 +383,7 @@ Residual (documented, not fixed): the native host process is a trust anchor — 
 TabBridge reuses only tabs it opened itself. A tab you opened by hand on the same site is never used (that is deliberate: a tab a web page opened could be steered). Let the extension open its own tab once; it stays in the **TabBridge** tab group and is reused.
 
 #### Other causes
-- Reload the extension after enabling a domain in the popup for the first time
+- Reload the extension after enabling a domain in the settings page for the first time
 - The session tab mapping is set when the domain tab loads — a reload ensures it's registered
 
 ### "Extension context invalidated" error in console
@@ -424,7 +433,8 @@ TabBridge/
 │       ├── import_export.ts   # Validated, quarantined, previewed config import; export
 │       └── storage.ts         # The only accessor for chrome.storage.* (domains, profiles, bridge config, stats, audit)
 ├── scripts/build.mjs          # Builds the 6 IIFE bundles + copies public/ into dist/
-├── examples/sample-domain.json # Importable sample (arrives disabled)
+├── examples/                  # Importable samples (arrive disabled): sample-domain.json,
+│                              # gemini-domain.json, chatgpt-domain.json
 ├── vite.config.ts             # IDE / tsconfig anchor only; build.mjs drives Vite programmatically
 ├── package.json · tsconfig.json
 └── dist/                      # Build output — load this folder in Chrome (not committed)

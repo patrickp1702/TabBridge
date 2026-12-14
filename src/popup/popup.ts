@@ -112,6 +112,7 @@ function renderProvides(origin: string | null, domains: StoredDomain[]): void {
     !t.enabled && pill("off", "off", "Disabled globally"), // No I18N
     t.requireConfirmation && pill("confirm", "ok", "Agent calls need your approval"), // No I18N
     t.deferLoading && pill("deferred", "muted", "defer_loading: loaded on demand via Tool Search"), // No I18N
+    t.foreground && pill("to front", "muted", "The browser window is raised and shows its tab while the tool runs"), // No I18N
     t.createdBy && pill("by agent", "accent", `Added by ${t.createdBy}`), // No I18N
   ]);
   const { top, groups } = groupToolsByUrl(domain.tools);
@@ -128,9 +129,9 @@ function renderProvides(origin: string | null, domains: StoredDomain[]): void {
 
 function renderStatus(status: McpBridgeStatus | undefined, cfg: McpBridgeConfig): void {
   const s: McpBridgeStatus = status ?? { state: "disabled", connectorCount: 0, updatedAt: 0 }; // No I18N
-  const kind = s.state === "expired" || s.state === "error" ? "error" : s.state === "setup" ? "connecting" : s.state; // No I18N
+  const kind = s.state === "setup" ? "connecting" : s.state; // No I18N
   $("mcp-dot").className = `status__dot status__dot--${kind}`; // No I18N
-  const label: Record<McpBridgeStatus["state"], string> = { disabled: "Web MCP off", setup: "Setup needed", connecting: "Connecting…", connected: "Connected", error: "Error", expired: "Expired" }; // No I18N
+  const label: Record<McpBridgeStatus["state"], string> = { disabled: "Web MCP off", setup: "Setup needed", connecting: "Connecting…", connected: "Connected", error: "Error" }; // No I18N
   const live = cfg.connectors.filter((c) => isConnectorLive(c)).length;
   $("mcp-summary").textContent = `${label[s.state]} · ${live} active connector${live === 1 ? "" : "s"} · ${cfg.pageAccess.length} page${cfg.pageAccess.length === 1 ? "" : "s"} granted`; // No I18N
   $("mcp-summary").title = s.detail ?? ""; // No I18N

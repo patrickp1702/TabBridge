@@ -256,7 +256,7 @@ export function findPageAccess(cfg: McpBridgeConfig, origin: string): PageAccess
   return cfg.pageAccess.find((p) => p.origin === origin);
 }
 
-// ─── Argument validation (F8) ────────────────────────────────────────────────
+// ─── Argument validation ─────────────────────────────────────────────────────
 
 type SchemaProp = { type?: string; enum?: unknown[] };
 
@@ -304,7 +304,7 @@ export function validateArgs(schema: StoredTool["inputSchema"] | undefined, args
   return null;
 }
 
-// ─── Domain / tool config validation (F7 import, F3 URL shape) ───────────────
+// ─── Domain / tool config validation (import, URL shape) ─────────────────────
 
 export const DC_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,15}$/;
 
@@ -327,7 +327,7 @@ export function sameOrigin(a: string, b: string): boolean {
   } catch { return false; }
 }
 
-/** Max age of a relay envelope; older ones are replays of files that sat in the spool (N5). */
+/** Max age of a relay envelope; older ones are replays of files that sat in the spool. */
 export const ENVELOPE_MAX_AGE_S = 120;
 
 /** Sliding-window rate limiter keyed by caller (connector label or page origin). In-memory; the native port keeps the worker alive. */
@@ -420,6 +420,7 @@ export function validateDomains(input: unknown): string[] {
       if (tool["enabled"] !== undefined && typeof tool["enabled"] !== "boolean") problems.push(`${tw}.enabled must be a boolean`); // No I18N
       if (tool["requireConfirmation"] !== undefined && typeof tool["requireConfirmation"] !== "boolean") problems.push(`${tw}.requireConfirmation must be a boolean`); // No I18N
       if (tool["deferLoading"] !== undefined && typeof tool["deferLoading"] !== "boolean") problems.push(`${tw}.deferLoading must be a boolean`); // No I18N
+      if (tool["foreground"] !== undefined && typeof tool["foreground"] !== "boolean") problems.push(`${tw}.foreground must be a boolean`); // No I18N
       if (tool["url"] !== undefined && tool["url"] !== "" && !isRelativeUrl(tool["url"])) problems.push(`${tw}.url must be a relative path starting with "/" (no scheme or host)`); // No I18N
       if (typeof tool["name"] === "string" && tool["name"] === DC_LIST_TOOL) problems.push(`${tw}.name "${DC_LIST_TOOL}" is reserved`); // No I18N
       const sch = tool["inputSchema"];
@@ -465,6 +466,7 @@ export function normalizeDomains(input: StoredDomain[], quarantine = false): Sto
       requireConfirmation: quarantine ? true : (t.requireConfirmation ?? false),
       url: t.url || undefined,
       deferLoading: t.deferLoading || undefined,
+      foreground: t.foreground || undefined,
     })),
   }));
 }

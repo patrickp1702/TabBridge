@@ -17,8 +17,11 @@ declare global {
 }
 
 function rebuildMcpTools(tools: ExtToolsMsg["tools"]): void {
+  // Published under the MCP name `<domain>__<tool>` — the name connectors and the popup show, and the only one
+  // that is unique across domains (two multi-DC domains both have a bare `get_dc_list`). The handler still
+  // dispatches by (domain, toolName).
   const mcpTools: ExtMcpTool[] = tools.map((t) => ({
-    name: t.toolName,
+    name: t.name,
     description: t.description,
     inputSchema: t.inputSchema,
     handler: (args: Record<string, unknown>, _ctx: unknown) => dispatchToolCall(t.domain, t.toolName, args),

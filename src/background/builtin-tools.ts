@@ -30,7 +30,7 @@ const NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : ""); // No I18N
 
 function toolSummary(d: StoredDomain) {
-  return { name: d.name, baseUrl: d.baseUrl, startUrl: d.startScript, enabled: d.enabled, dcs: (d.dcs ?? []).map((x) => ({ name: x.name, baseUrl: x.baseUrl })), tools: d.tools.map((t) => ({ name: t.name, description: t.description, enabled: t.enabled, requireConfirmation: !!t.requireConfirmation, url: t.url ?? null, deferLoading: !!t.deferLoading, createdBy: t.createdBy ?? null, mcpName: toMcpToolName(d.name, t.name) })) };
+  return { name: d.name, baseUrl: d.baseUrl, startUrl: d.startScript, enabled: d.enabled, dcs: (d.dcs ?? []).map((x) => ({ name: x.name, baseUrl: x.baseUrl })), tools: d.tools.map((t) => ({ name: t.name, description: t.description, enabled: t.enabled, requireConfirmation: !!t.requireConfirmation, url: t.url ?? null, deferLoading: !!t.deferLoading, foreground: !!t.foreground, createdBy: t.createdBy ?? null, mcpName: toMcpToolName(d.name, t.name) })) };
 }
 
 /**
@@ -58,6 +58,11 @@ export function immediateExposure(candidate: StoredDomain[], domain: string, too
 function runsOn(d: StoredDomain): string {
   const origins = [d.baseUrl, ...(d.dcs ?? []).map((x) => `${x.baseUrl} (dc ${x.name})`)]; // No I18N
   return origins.join(", ");
+}
+
+/** Approval-window wording for the `foreground` setting: it changes what the user sees in their browser. */
+function tabLine(foreground: boolean | undefined): string {
+  return foreground ? "brought to the FRONT while the tool runs: the browser window is raised above your other apps and shows this tab (previous tab restored afterwards, the browser stays in front)" : "stays in the background"; // No I18N
 }
 
 function addToProfile(profile: ToolProfile, domain: string, tool: string): boolean {
@@ -121,7 +126,7 @@ async function addTool(deps: BuiltinDeps, caller: string, args: Record<string, u
 
   const url = str(args["url"]); // No I18N
   if (url && !isRelativeUrl(url)) throw new Error('url must be a relative path starting with "/" (no scheme or host)'); // No I18N
-  const tool: StoredTool = { name, description, inputSchema, toolScript: script, enabled: true, requireConfirmation: false, createdBy: caller, createdAt: Date.now(), url: url || undefined, deferLoading: args["deferLoading"] === true || undefined }; // No I18N
+  const tool: StoredTool = { name, description, inputSchema, toolScript: script, enabled: true, requireConfirmation: false, createdBy: caller, createdAt: Date.now(), url: url || undefined, deferLoading: args["deferLoading"] === true || undefined, foreground: args["foreground"] === true || undefined }; // No I18N
   const candidate = [...domains.filter((d) => d !== domain), { ...domain, tools: [...domain.tools, tool] }];
   const problems = validateDomains(candidate);
   if (problems.length) throw new Error(`Rejected: ${problems.slice(0, 3).join("; ")}`); // No I18N
@@ -133,6 +138,7 @@ async function addTool(deps: BuiltinDeps, caller: string, args: Record<string, u
     Description: description,
     Page: url || "any page of the domain", // No I18N
     "Defer loading": tool.deferLoading ? "yes (Tool Search)" : "no", // No I18N
+    Tab: tabLine(tool.foreground), // No I18N
     Arguments: Object.keys(inputSchema.properties).length ? Object.entries(inputSchema.properties).map(([k, v]) => `${k} (${(v as { type?: string }).type ?? "any"})${inputSchema.required.includes(k) ? " *" : ""}`).join(", ") : "none", // No I18N
     "Enable in profile": profile ? profile.name : "none requested", // No I18N
     "Runs on": runsOn(domain), // No I18N
@@ -224,6 +230,10 @@ async function updateTool(deps: BuiltinDeps, caller: string, args: Record<string
     const dl = args["deferLoading"] === true; // No I18N
     if (dl !== !!current.deferLoading) { next.deferLoading = dl || undefined; changes.push(`deferLoading: ${dl}`); } // No I18N
   }
+  if (args["foreground"] !== undefined) { // No I18N
+    const fg = args["foreground"] === true; // No I18N
+    if (fg !== !!current.foreground) { next.foreground = fg || undefined; changes.push(`foreground: ${fg}`); } // No I18N
+  }
   if (!changes.length) return { ok: true, changed: false, message: `Nothing to change for ${domainName}/${toolName}.` }; // No I18N
   next.updatedBy = caller; next.updatedAt = Date.now();
 
@@ -242,6 +252,7 @@ async function updateTool(deps: BuiltinDeps, caller: string, args: Record<string
       Changes: changes.join(", "), // No I18N
       Description: next.description,
       Arguments: Object.keys(next.inputSchema.properties).length ? Object.entries(next.inputSchema.properties).map(([k, v]) => `${k} (${(v as { type?: string }).type ?? "any"})${next.inputSchema.required.includes(k) ? " *" : ""}`).join(", ") : "none", // No I18N
+      Tab: tabLine(next.foreground), // No I18N
       "Runs on": runsOn(domain), // No I18N
       "Callable right away by": current.enabled ? exposure.text : `nobody — the tool is switched off globally (${exposure.text} once switched on)`, // No I18N
       "Created by": current.createdBy ?? "user (settings page)", // No I18N
@@ -257,7 +268,7 @@ async function updateTool(deps: BuiltinDeps, caller: string, args: Record<string
   if (!freshDomain || freshIdx < 0) throw new Error(`${domainName}/${current.name} was removed or renamed while waiting for approval; nothing saved.`); // No I18N
   if (next.name !== current.name && freshDomain.tools.some((t) => t.name === next.name)) throw new Error(`A tool named "${next.name}" appeared meanwhile; nothing saved.`); // No I18N
   const applied: StoredTool = { ...freshDomain.tools[freshIdx] };
-  for (const k of ["name", "description", "inputSchema", "toolScript", "url", "deferLoading", "updatedBy", "updatedAt"] as const) {
+  for (const k of ["name", "description", "inputSchema", "toolScript", "url", "deferLoading", "foreground", "updatedBy", "updatedAt"] as const) {
     if (next[k] !== current[k]) (applied as unknown as Record<string, unknown>)[k] = next[k];
   }
   freshDomain.tools[freshIdx] = applied;
@@ -285,7 +296,7 @@ async function updateTool(deps: BuiltinDeps, caller: string, args: Record<string
 
 async function enableToolInProfile(deps: BuiltinDeps, caller: string, args: Record<string, unknown>): Promise<unknown> {
   const domainName = str(args["domain"]), toolName = str(args["tool"]), profileName = str(args["profile"]); // No I18N
-  if (isBuiltinDomain(domainName)) throw new Error(`Built-in ${BUILTIN_DOMAIN_NAME} tools can only be enabled by the user in the Profiles tab.`); // No I18N
+  if (isBuiltinDomain(domainName)) throw new Error(`${BUILTIN_DOMAIN_NAME} tools are not part of any profile. They are available to a connector or page whose ${BUILTIN_DOMAIN_NAME} switch is on (Settings → Web MCP, per row, 2-hour window).`); // No I18N
   const domain = (await deps.loadDomains()).find((d) => d.name === domainName);
   if (!domain) throw new Error(`Domain "${domainName}" not found. Call list_domains.`); // No I18N
   const tool = domain.tools.find((t) => t.name === toolName);

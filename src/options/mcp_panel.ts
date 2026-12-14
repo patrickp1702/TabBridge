@@ -72,12 +72,12 @@ function builderSwitch<T extends BuilderGrant>(caller: T, label: string, disable
 // ─── Status ──────────────────────────────────────────────────────────────────
 
 const STATUS_LABEL: Record<McpBridgeStatus["state"], string> = {
-  disabled: "Disabled", setup: "Setup needed", connecting: "Connecting…", connected: "Connected", error: "Error", expired: "Expired", // No I18N
+  disabled: "Disabled", setup: "Setup needed", connecting: "Connecting…", connected: "Connected", error: "Error", // No I18N
 };
 
 function renderStatus(status: McpBridgeStatus | undefined): void {
   const s: McpBridgeStatus = status ?? { state: "disabled", connectorCount: 0, updatedAt: 0 }; // No I18N
-  const dotKind = s.state === "expired" || s.state === "error" ? "error" : s.state === "setup" ? "connecting" : s.state; // No I18N
+  const dotKind = s.state === "setup" ? "connecting" : s.state; // No I18N
   $("mcp-status-dot").className = `status__dot status__dot--${dotKind}`; // No I18N
   let text = STATUS_LABEL[s.state];
   if (s.state === "connected") text += ` — serving ${s.connectorCount} active connector(s)`; // No I18N

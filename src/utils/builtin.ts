@@ -98,6 +98,7 @@ export const BUILTIN_TOOLS: StoredTool[] = [
       script: { type: "string", description: "JavaScript function body. `args` holds the arguments; use fetch with credentials:'include'; return a JSON-serialisable value." }, // No I18N
       url: { type: "string", description: "Optional relative page path (starts with /) the tool needs, e.g. /app/reports — the tab is navigated there before the script runs." }, // No I18N
       deferLoading: { type: "boolean", description: "Optional. true = Claude clients load this tool on demand via Tool Search instead of upfront (emitted as defer_loading)." }, // No I18N
+      foreground: { type: "boolean", description: "Optional. true = the tool drives the page's UI (clicks, typing, waiting for the page to render) and needs a visible tab: while the tool runs, the browser window is raised above the user's other apps and shows the tool's tab, then the previous tab is restored. Intrusive, so set it only for such tools; leave it out for tools that only call fetch." }, // No I18N
       profile: { type: "string", description: "Optional profile name to enable the new tool in (same approval)." }, // No I18N
     }, ["domain", "name", "description", "script"]), // No I18N
     toolScript: "",
@@ -106,7 +107,7 @@ export const BUILTIN_TOOLS: StoredTool[] = [
   {
     name: "update_tool", // No I18N
     description:
-      "Edits an EXISTING tool of a TabBridge domain: any of description, inputSchema, script and/or a new name. Fields you omit stay unchanged. Use it to fix a tool after the target website changed its UI. Requires that the user switched on ToolBridge for THIS connector or page (Web MCP tab, 2-hour window) and the user's approval in an approval window that shows the full new script; the user must click Allow. Cannot move a tool to another domain, cannot delete, cannot change enabled/requireConfirmation flags, cannot touch the built-in ToolBridge domain. After a script change the running agent can call the tool immediately (no restart); after a rename, restart the MCP connection.", // No I18N
+      "Edits an EXISTING tool of a TabBridge domain: any of description, inputSchema, script, page url, the deferLoading / foreground settings and/or a new name. Fields you omit stay unchanged. Use it to fix a tool after the target website changed its UI. Requires that the user switched on ToolBridge for THIS connector or page (Web MCP tab, 2-hour window) and the user's approval in an approval window that shows the full new script; the user must click Allow. Cannot move a tool to another domain, cannot delete, cannot change enabled/requireConfirmation flags, cannot touch the built-in ToolBridge domain. After a script change the running agent can call the tool immediately (no restart); after a rename, restart the MCP connection.", // No I18N
     inputSchema: SCHEMA({
       domain: { type: "string", description: "Domain name the tool belongs to" }, // No I18N
       tool: { type: "string", description: "Current tool name" }, // No I18N
@@ -116,6 +117,7 @@ export const BUILTIN_TOOLS: StoredTool[] = [
       script: { type: "string", description: "Optional new JavaScript function body (`args` in scope, must return a JSON value)" }, // No I18N
       url: { type: "string", description: "Optional new relative page path (starts with /); empty string clears it" }, // No I18N
       deferLoading: { type: "boolean", description: "Optional new defer_loading hint" }, // No I18N
+      foreground: { type: "boolean", description: "Optional. true = while the tool runs, raise the browser window above the user's other apps and show the tool's tab (only for tools that drive the page's UI); false = run in the background tab" }, // No I18N
     }, ["domain", "tool"]), // No I18N
     toolScript: "",
     enabled: true,

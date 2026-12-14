@@ -165,7 +165,7 @@ class NativeBridge {
 
   private lastStatsWrite = new Map<string, number>();
 
-  /** Usage bookkeeping under its own storage key — never rewrites mcpBridge (lost-update race, N4). Throttled to one write per 5 s per connector. */
+  /** Usage bookkeeping under its own storage key — never rewrites mcpBridge (lost-update race). Throttled to one write per 5 s per connector. */
   private touch(connector: Connector): void {
     const now = Date.now();
     if (now - (this.lastStatsWrite.get(connector.id) ?? 0) < 5_000) return;
@@ -181,7 +181,7 @@ class NativeBridge {
     let line: unknown | null = null;
     const rejectedServer = () => createMcpServer({ listTools: async () => [], callTool: async () => null, status: async () => ({}) });
     try {
-      // Envelope age: a .req that sat in the spool while the host was down must not execute hours later (N5).
+      // Envelope age: a .req that sat in the spool while the host was down must not execute hours later.
       const ageS = typeof msg.ts === "number" ? Math.abs(Date.now() / 1000 - msg.ts) : Infinity;
       if (ageS > ENVELOPE_MAX_AGE_S) {
         const reason = `Stale request (${Number.isFinite(ageS) ? Math.round(ageS) + " s old" : "no timestamp"}) ignored. Re-run the connector script.`; // No I18N

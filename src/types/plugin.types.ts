@@ -23,6 +23,15 @@ export interface StoredTool {
    * upfront (emitted as `defer_loading` in tools/list). Not part of the MCP protocol.
    */
   deferLoading?: boolean;
+  /**
+   * The tool drives the page's UI and needs its tab to be visible on screen:
+   * while it runs the tab is made the active tab of its window AND that window
+   * is raised above other apps (a covered window counts as hidden too); the tab
+   * shown before is put back afterwards, the window stays in front. Off by
+   * default and never applied to other tools — tool tabs normally stay in the
+   * background, where Chrome throttles timers and animation frames.
+   */
+  foreground?: boolean;
   /** Set when an agent created the tool through ToolBridge.add_tool: the connector label / page origin. */
   createdBy?: string;
   createdAt?: number;
@@ -81,9 +90,11 @@ export interface SessionState {
 
 /** Minimal McpToolDefinition shape expected by in-page agent's window.__ext_mcp_tools. */
 export interface ExtMcpTool {
+  /** MCP name `<domain>__<tool>` (PageToolMeta.name), unique across domains. */
   name: string;
   description: string;
   inputSchema: StoredTool["inputSchema"];
+  /** Resolves with the tool's return value; rejects with an Error when the call is denied, fails or times out. */
   handler: (args: Record<string, unknown>, ctx: unknown) => Promise<unknown>;
   getPiList?: (result: unknown, args: unknown) => { value: unknown; path: string; type: string }[];
 }
@@ -181,7 +192,7 @@ export interface AuditEntry {
 /** Live bridge state — chrome.storage.session["mcpBridgeStatus"], written by the service worker. */
 export interface McpBridgeStatus {
   /** `setup` = native host not registered yet (user has not run a script). */
-  state: "disabled" | "setup" | "connecting" | "connected" | "error" | "expired";
+  state: "disabled" | "setup" | "connecting" | "connected" | "error";
   detail?: string;
   /** Active, unexpired connectors. */
   connectorCount: number;

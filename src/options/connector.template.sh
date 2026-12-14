@@ -10,7 +10,12 @@
 #    bash tabbridge-connector.sh            → registers itself with Chrome and prints the
 #                                                         mcpServers config to paste into any AI agent
 #    bash tabbridge-connector.sh --stdio    → what the agent runs (MCP over stdio)
-#    bash tabbridge-connector.sh --uninstall
+#    bash tabbridge-connector.sh --uninstall → removes TabBridge's native host from this machine
+#
+#  --uninstall is machine-wide, not per connector: every connector shares ONE native host
+#  (the registered manifest) and ONE spool, so it removes those for all of them, plus this
+#  script's installed copy. To retire a single connector, delete it in the plugin's Web MCP
+#  page instead — the plugin then refuses its token.
 #
 #  How it works: the agent talks MCP to this script over stdio. The script hands
 #  every message to the TabBridge inside Chrome (via Chrome Native
@@ -46,6 +51,10 @@ SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 TARGET="$INSTALL_DIR/$(basename "$SELF")"
 REQUEST_TIMEOUT_S="${TABBRIDGE_TIMEOUT_S:-90}"
 case "$REQUEST_TIMEOUT_S" in ''|*[!0-9]*) REQUEST_TIMEOUT_S=90 ;; esac   # digits only — never arithmetic-expand env input
+# The start-up hello is advisory, so it gets its own short wait: with Chrome closed the relay must
+# start reading the agent's `initialize` after seconds, not after a full request timeout.
+HELLO_TIMEOUT_S="${TABBRIDGE_HELLO_TIMEOUT_S:-10}"
+case "$HELLO_TIMEOUT_S" in ''|*[!0-9]*) HELLO_TIMEOUT_S=10 ;; esac
 
 fmt_date() { date -r "$1" 2>/dev/null || date -d "@$1" 2>/dev/null || echo "epoch $1"; }
 log() { printf '%s\n' "$*" >&2; }
@@ -137,7 +146,9 @@ $(browser_dirs)
 DIRS
   rm -rf "${SPOOL:?}"
   rm -f "${INSTALL_DIR:?}/$(basename "$SELF")"
-  log "Removed $n native-messaging manifest(s), the spool directory and the installed copy."
+  log "Removed $n shared native-messaging manifest(s), the shared spool directory and this script's installed copy."
+  log "This is machine-wide: every TabBridge connector used that native host. Installed copies of other"
+  log "connectors stay in $INSTALL_DIR and register themselves again the next time an agent starts one."
 }
 
 # ─── Native messaging framing (4-byte little-endian length + JSON) ───────────
@@ -228,22 +239,26 @@ emit_error() {
 }
 
 # Asks the plugin whether this connector may be served (not deactivated / expired / unknown).
-# Exits 5 when refused. When the plugin is unreachable we continue — later calls surface the error.
+# Exits 5 when refused. When the plugin is unreachable within HELLO_TIMEOUT_S we continue — later
+# calls surface the error. Runs to completion before stdin is read: one reader keeps request order
+# and the PENDING_REQ cleanup simple.
 hello_check() {
   id=$(new_id)
   PENDING_REQ="${SPOOL:?}/${id:?}.req"
   prefix='{"id":"'"$id"'","line":'
   printf '%s' '{"hello":true,"ts":'"$(date +%s)"',"id":"'"$id"'","token":"'"$TOKEN"'"}' > "${SPOOL:?}/${id:?}.tmp" && mv -f "${SPOOL:?}/${id:?}.tmp" "$PENDING_REQ"
-  waited=0
+  # Wall clock ($SECONDS), not a count of 50 ms sleeps: each iteration also pays for spawning
+  # `sleep`, so counting made a nominal 10 s take nearly twice that.
+  waited=0; started=$SECONDS
   while [ ! -e "$SPOOL/$id.res" ]; do
     sleep 0.05
     waited=$((waited + 1))
     if [ "$waited" -eq 60 ]; then
       log "… waiting for the TabBridge in Chrome (is 'Expose tools via Web MCP' switched on?)"
     fi
-    if [ "$waited" -ge $((REQUEST_TIMEOUT_S * 20)) ]; then
+    if [ $((SECONDS - started)) -ge "$HELLO_TIMEOUT_S" ]; then
       rm -f "${SPOOL:?}/${id:?}.req"; PENDING_REQ=""
-      log "⚠ Could not reach the plugin to verify connector $CONNECTOR_ID; continuing — tool calls will fail until it is reachable."
+      log "⚠ Could not reach the plugin within ${HELLO_TIMEOUT_S}s to verify connector $CONNECTOR_ID; continuing — tool calls will fail until it is reachable."
       return 0
     fi
   done
@@ -274,6 +289,12 @@ run_relay() {
   hello_check
   while IFS= read -r line || [ -n "$line" ]; do
     [ -z "$line" ] && continue
+    # Chrome closes the native port for EVERY connector when a host sends it a message over 1 MB,
+    # so an oversized request (typically a large base64 image argument) is refused here instead.
+    if [ "${#line}" -gt 1000000 ]; then
+      emit_error "$line" "Request too large (${#line} bytes). A connector request is limited to 1 MB by Chrome; send smaller arguments (for an image: downscale or compress it first)."
+      continue
+    fi
     id=$(new_id)
     PENDING_REQ="${SPOOL:?}/${id:?}.req"
     prefix='{"id":"'"$id"'","line":'
@@ -282,7 +303,7 @@ run_relay() {
     # (JSON parsers keep the last duplicate key).
     printf '%s' '{"line":'"$line"',"ts":'"$(date +%s)"',"id":"'"$id"'","token":"'"$TOKEN"'"}' > "${SPOOL:?}/${id:?}.tmp" && mv -f "${SPOOL:?}/${id:?}.tmp" "$PENDING_REQ"
 
-    waited=0; warned=0
+    waited=0; warned=0; started=$SECONDS   # wall clock, as in hello_check
     while [ ! -e "$SPOOL/$id.res" ]; do
       sleep 0.05
       waited=$((waited + 1))
@@ -290,7 +311,7 @@ run_relay() {
         warned=1
         log "… waiting for the TabBridge in Chrome (is 'Expose tools via Web MCP' switched on?)"
       fi
-      if [ "$waited" -ge $((REQUEST_TIMEOUT_S * 20)) ]; then
+      if [ $((SECONDS - started)) -ge "$REQUEST_TIMEOUT_S" ]; then
         rm -f "${SPOOL:?}/${id:?}.req"; PENDING_REQ=""
         emit_error "$line" "TabBridge did not answer within ${REQUEST_TIMEOUT_S}s. In Chrome open the plugin's Settings → Web MCP: switch on 'Expose tools via Web MCP' (or click Retry now)."
         continue 2

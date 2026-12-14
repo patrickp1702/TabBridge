@@ -312,6 +312,7 @@ function toolCard(d: StoredDomain, t: StoredTool): HTMLElement {
         builtin && h("span", { class: "pill pill--on", text: "built-in" }), // No I18N
         t.url && h("span", { class: "chip--mono", text: t.url, title: "Page this tool needs — the tab is navigated there before the script runs" }), // No I18N
         t.deferLoading && h("span", { class: "pill pill--off", text: "deferred", title: "defer_loading: Claude clients load this tool on demand via Tool Search" }), // No I18N
+        t.foreground && h("span", { class: "pill pill--off", text: "to front", title: "While this tool runs the browser window is raised above other apps and shows its tab; then the previous tab is restored" }), // No I18N
       ),
       h("div", { class: "tool-card__actions" },
         !builtin && h("span", { class: "card__hint", text: t.enabled ? "Enabled" : "Disabled" }), // No I18N
@@ -473,6 +474,7 @@ function toolCardEdit(d: StoredDomain, t: StoredTool, idx: number): HTMLElement 
   const enabledCb = h("input", { type: "checkbox" }); enabledCb.checked = t.enabled; // No I18N
   const confirmCb = h("input", { type: "checkbox" }); confirmCb.checked = !!t.requireConfirmation; // No I18N
   const deferCb = h("input", { type: "checkbox" }); deferCb.checked = !!t.deferLoading; // No I18N
+  const frontCb = h("input", { type: "checkbox" }); frontCb.checked = !!t.foreground; // No I18N
   const url = h("input", { class: "field__input", type: "text", placeholder: "/app/reports (optional)", spellcheck: "false" }); url.value = t.url ?? ""; // No I18N
   const err = errorLine();
   const mcpPreview = h("span", { class: "chip--mono", text: toMcpToolName(d.name, t.name || "…") }); // No I18N
@@ -499,7 +501,7 @@ function toolCardEdit(d: StoredDomain, t: StoredTool, idx: number): HTMLElement 
     const u = url.value.trim();
     if (u && !isRelativeUrl(u)) { showError(err, 'Page URL must be relative to the domain and start with "/" (e.g. /app/reports).'); return; } // No I18N
 
-    const next: StoredTool = { name: n, description: desc.value.trim(), inputSchema, toolScript: script.value, enabled: enabledCb.checked, requireConfirmation: confirmCb.checked, url: u || undefined, deferLoading: deferCb.checked || undefined };
+    const next: StoredTool = { name: n, description: desc.value.trim(), inputSchema, toolScript: script.value, enabled: enabledCb.checked, requireConfirmation: confirmCb.checked, url: u || undefined, deferLoading: deferCb.checked || undefined, foreground: frontCb.checked || undefined };
     if (isNew) {
       d.tools.push(next);
       creatingTool = false;
@@ -508,6 +510,7 @@ function toolCardEdit(d: StoredDomain, t: StoredTool, idx: number): HTMLElement 
       Object.assign(t, next);
       if (!next.url) delete t.url;
       if (!next.deferLoading) delete t.deferLoading;
+      if (!next.foreground) delete t.foreground;
       const st = toolUi.get(oldKey); toolUi.delete(oldKey);
       toolUi.set(uiKey(d.name, n), { ...(st ?? { mode: "view" }), mode: "view" }); // No I18N
     }
@@ -529,6 +532,7 @@ function toolCardEdit(d: StoredDomain, t: StoredTool, idx: number): HTMLElement 
         h("label", { class: "arg__check" }, enabledCb, h("span", { text: "Enabled" })), // No I18N
         h("label", { class: "arg__check", title: "Agent calls (connectors, granted pages) show an approval window you must Allow first" }, confirmCb, h("span", { text: "Require confirmation" })), // No I18N
         h("label", { class: "arg__check", title: "Emits defer_loading in the MCP definition: Claude clients keep the tool out of the initial context and load it on demand via Tool Search" }, deferCb, h("span", { text: "Defer loading" })), // No I18N
+        h("label", { class: "arg__check", title: "Only for tools that drive the page's UI. While the tool runs, the browser window is raised above your other apps and shows the tool's tab; afterwards the tab that was showing is put back (the browser stays in front). Chrome throttles hidden tabs and covered windows, so such tools stall or time out without this. Leave it off for tools that only fetch." }, frontCb, h("span", { text: "Bring tab to front" })), // No I18N
       ),
     ),
     h("div", { class: "edit" },

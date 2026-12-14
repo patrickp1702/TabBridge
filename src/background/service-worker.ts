@@ -21,7 +21,9 @@ import type { AuditEntry, PluginStorage, SessionState, StoredDomain } from "../t
 import { installNativeBridge } from "./native-bridge";
 import { runBuiltinTool } from "./builtin-tools";
 import { confirmWithUser } from "./confirm";
+import { createForeground } from "./foreground";
 import { builderDeniedMessage, builtinDomain, isBuiltinDomain, purgeExpiredBuilderGrants, withBuiltinDomain } from "../utils/builtin";
+import { buildToolCode, readToolOutcome } from "../utils/inject";
 import { DC_ARG, DC_LIST_TOOL, findPageAccess, RateLimiter, resolveExposedTools, sameOrigin, validateArgs } from "../utils/profiles";
 import { appendAuditThrottled, auditDenied, loadBridgeConfig, saveBridgeConfig, loadDomains, loadProfiles, MCP_BRIDGE_CONFIG_KEY, saveDomains, saveProfiles } from "../utils/storage";
 
@@ -293,13 +295,20 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (domainName) { delete tabs[domainName]; await setSessionTabs(tabs); }
 });
 
+const withForeground = createForeground({
+  get: (tabId) => chrome.tabs.get(tabId),
+  query: (q) => chrome.tabs.query(q),
+  update: (tabId, props) => chrome.tabs.update(tabId, props),
+  raiseWindow: (windowId) => chrome.windows.update(windowId, { focused: true }),
+});
+
 // ─── Script runner ────────────────────────────────────────────────────────────
 
 /**
  * Runs a snippet with `args` in scope inside the domain tab via
  * chrome.userScripts.execute() (Chrome 135+, "Allow user scripts" toggle).
  * MAIN world: tools need the page's globals (CSRF tokens etc.).
- * `args` is embedded as a JSON literal — valid JS, no JSON.parse the page could patch.
+ * The wrapper (origin guard, args as a JSON literal, outcome envelope) lives in utils/inject.ts.
  */
 async function runScriptInTab(tabId: number, scriptStr: string, args: Record<string, unknown>, expectedOrigin: string): Promise<unknown> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -311,25 +320,16 @@ async function runScriptInTab(tabId: number, scriptStr: string, args: Record<str
       "Then reload the extension and refresh the page." // No I18N
     );
   }
-  // The tab was origin-checked a moment ago, but it may navigate in between (TOCTOU). `location.origin`
-  // is [LegacyUnforgeable], so this guard holds even in the MAIN world of a hostile document.
-  const guard = `if (location.origin !== ${JSON.stringify(expectedOrigin)}) throw new Error("TabBridge: domain tab is at " + location.origin + ", expected ${expectedOrigin}");`; // No I18N
-  const code = `(async function(args){ ${guard}\n${scriptStr}\n})(${JSON.stringify(args)})`; // No I18N
+  // The tab was origin-checked a moment ago, but it may navigate in between (TOCTOU): the injected code
+  // re-checks the origin itself, and reports success or failure as an explicit envelope, because execute()
+  // does not surface a rejected promise (see utils/inject.ts).
   const [injection] = await userScriptsApi.execute({
     target: { tabId },
     world: "MAIN", // No I18N
     injectImmediately: true,
-    js: [{ code }],
+    js: [{ code: buildToolCode(scriptStr, args, expectedOrigin) }],
   });
-  // A script that throws (or whose promise rejects) comes back as `error`, not as a rejected
-  // execute() call. Surface it — swallowing it made failures look like a `null` result.
-  const err = (injection as { error?: unknown } | undefined)?.error;
-  if (err) {
-    const msg = typeof err === "object" && err !== null && "message" in err ? String((err as { message: unknown }).message) : String(err);
-    throw new Error(`Tool script failed in the domain tab: ${msg}`); // No I18N
-  }
-  if (!injection) throw new Error("Tool script produced no result (the domain tab navigated or closed while it was running)."); // No I18N
-  return injection.result ?? null;
+  return readToolOutcome(injection);
 }
 
 async function ensureDomainInit(tabId: number, domain: StoredDomain, origin: string): Promise<void> {
@@ -382,10 +382,15 @@ export async function executeTool(domain: string, toolName: string, args: Record
   const tabId = await getOrOpenTab(target);
   await ensureToolPage(tabId, target, storedTool.url);
   await ensureDomainInit(tabId, storedDomain, target.origin);
-  // Last check before injection: still on the origin AND (for page-bound tools) still on the page.
-  if (!(await tabOnOrigin(tabId, target.origin))) throw new Error(`Tab for ${target.name} navigated away before the tool could run.`); // No I18N
-  if (!(await tabOnPage(tabId, target, storedTool.url))) throw new Error(`Tab for ${target.name} left ${storedTool.url} before the tool could run.`); // No I18N
-  return runScriptInTab(tabId, storedTool.toolScript, toolArgs, target.origin);
+  const run = async (): Promise<unknown> => {
+    // Last check before injection: still on the origin AND (for page-bound tools) still on the page.
+    if (!(await tabOnOrigin(tabId, target.origin))) throw new Error(`Tab for ${target.name} navigated away before the tool could run.`); // No I18N
+    if (!(await tabOnPage(tabId, target, storedTool.url))) throw new Error(`Tab for ${target.name} left ${storedTool.url} before the tool could run.`); // No I18N
+    return runScriptInTab(tabId, storedTool.toolScript, toolArgs, target.origin);
+  };
+  // Tools that drive the page's UI opt in to having their tab and window brought to the front while they
+  // run (see foreground.ts). Never done for a tool that has not asked for it.
+  return storedTool.foreground ? withForeground(tabId, run) : run();
 }
 
 /**

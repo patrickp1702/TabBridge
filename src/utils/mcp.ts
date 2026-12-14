@@ -2,7 +2,7 @@
  * mcp.ts — MCP-facing metadata helpers + the native-messaging contract shared by
  * the service worker, the settings page and the connector-script generator.
  */
-import type { StoredDomain, StoredTool } from "../types/plugin.types";
+import type { StoredTool } from "../types/plugin.types";
 
 /** Native messaging host name (manifest file = `<name>.json`). */
 export const NATIVE_HOST_NAME = "com.tabbridge.connector"; // No I18N
@@ -32,21 +32,6 @@ export interface ExposedTool {
   inputSchema: StoredTool["inputSchema"];
   /** Emitted as `defer_loading` for Claude clients. */
   deferLoading?: boolean;
-}
-
-/** Enabled domains × enabled tools → MCP-facing metadata list. */
-export function buildExposedTools(domains: StoredDomain[]): ExposedTool[] {
-  const out: ExposedTool[] = [];
-  for (const d of domains) {
-    if (!d.enabled) continue;
-    for (const t of d.tools) {
-      if (!t.enabled) continue;
-      const name = toMcpToolName(d.name, t.name);
-      if (!MCP_TOOL_NAME_RE.test(name)) continue;
-      out.push({ name, domain: d.name, toolName: t.name, description: t.description, inputSchema: t.inputSchema });
-    }
-  }
-  return out;
 }
 
 // ─── Native messaging envelopes (script ↔ extension) ─────────────────────────
